@@ -1,0 +1,4 @@
+interface:
+  display_name: "Logictool"
+  short_description: "Find logic blocks and refresh them after code changes"
+  default_prompt: "Use $logictool to locate the code behind this feature and refresh any deprecated blocks."
