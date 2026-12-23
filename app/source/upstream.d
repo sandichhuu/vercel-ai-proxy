@@ -457,9 +457,11 @@ bool buildResponseStartMessage(ByteBuffer* out_, const(char)* idHex, int status,
                     || isHopByHopHeader(name, nameLen);
                 if (!skip) {
                     if (!first && !out_.appendByte(',')) return false;
+                    if (!out_.appendC("[")) return false;
                     if (!jsonAppendEscaped(out_, name, nameLen)) return false;
-                    if (!out_.appendByte(':')) return false;
+                    if (!out_.appendByte(',')) return false;
                     if (!jsonAppendEscaped(out_, value, valueLen)) return false;
+                    if (!out_.appendByte(']')) return false;
                     first = false;
                 }
             }
