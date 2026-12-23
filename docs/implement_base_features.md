@@ -1,4 +1,4 @@
-# Implementation Guide: Base Features
+﻿# Implementation Guide: Base Features
 
 ## Purpose
 
@@ -16,9 +16,9 @@ API client
   | HTTP(S), Authorization: Bearer <REQUEST_TOKEN>
   v
 web (Bun, long-lived process)
-  |-- WebSocket /ws/app <--- app instance A (REQUEST_TOKEN = A) ---> upstream at LOCAL_URL + LOCAL_TOKEN
-  |-- WebSocket /ws/app <--- app instance B (REQUEST_TOKEN = B) ---> upstream at LOCAL_URL + LOCAL_TOKEN
-  `-- WebSocket /ws/app <--- app instance C (REQUEST_TOKEN = C) ---> upstream at LOCAL_URL + LOCAL_TOKEN
+  |-- WebSocket /ws/app <--- app instance A (REQUEST_TOKEN = A) ---> upstream at LOCAL_URL (Bearer LOCAL_TOKEN)
+  |-- WebSocket /ws/app <--- app instance B (REQUEST_TOKEN = B) ---> upstream at LOCAL_URL (Bearer LOCAL_TOKEN)
+  `-- WebSocket /ws/app <--- app instance C (REQUEST_TOKEN = C) ---> upstream at LOCAL_URL (Bearer LOCAL_TOKEN)
 ```
 
 Key design decisions:
@@ -41,19 +41,14 @@ The repository currently contains scaffolding only:
 
 ## Contract Notes and Assumptions
 
-1. **Upstream URL composition.** `docs/base_features.md` defines the upstream base as `LOCAL_URL + LOCAL_TOKEN`, concatenated directly without an inserted separator. To reach individual API endpoints, this implementation appends the forwarded request path and query to that base:
+1. **Upstream URL and authentication.** The upstream base is `LOCAL_URL` (trailing slashes trimmed). The app appends the forwarded request path and query, and sends `LOCAL_TOKEN` as `Authorization: Bearer <LOCAL_TOKEN>`:
 
    ```text
-   upstream target = (LOCAL_URL + LOCAL_TOKEN) + requestPath + requestQuery
+   upstream target = LOCAL_URL + requestPath + requestQuery
+   Authorization: Bearer <LOCAL_TOKEN>
    ```
 
-   Example with `LOCAL_URL=http://127.0.0.1:8080/`, `LOCAL_TOKEN=gateway-token`, and an incoming request to `/v1/chat/completions?foo=1`:
-
-   ```text
-   http://127.0.0.1:8080/gateway-token/v1/chat/completions?foo=1
-   ```
-
-   No slash or other separator is inserted automatically between `LOCAL_URL` and `LOCAL_TOKEN`. The configured values must therefore form a valid URL base prefix. If the local deployment expects `LOCAL_URL + LOCAL_TOKEN` to be the complete request target with no endpoint suffix, confirm this rule before coding.
+   Example with `LOCAL_URL=http://127.0.0.1:8080`: a request to `/v1/chat/completions?foo=1` goes to `http://127.0.0.1:8080/v1/chat/completions?foo=1`. The client's own `Authorization` header (its `REQUEST_TOKEN`) is dropped and replaced by the `LOCAL_TOKEN` bearer.
 
 2. **`REQUEST_TOKEN` is required for routing.** Each app instance must have its own non-empty `REQUEST_TOKEN`, unique among connected instances. The web project routes an incoming request only when its bearer token matches a connected instance.
 
@@ -555,7 +550,7 @@ Implement `relay.d` and `upstream.d` with a small worker pool and explicit owner
 
 #### Upstream URL and Request Construction
 
-1. Build the upstream base once at startup: `localBase = LOCAL_URL + LOCAL_TOKEN` by direct string concatenation with no inserted separator.
+1. Build the upstream base once at startup: `localBase = LOCAL_URL` with trailing slashes trimmed; `LOCAL_TOKEN` is sent as an `Authorization: Bearer` header instead.
 2. For each job, build the target URL as `localBase + path + query`.
 3. Validate the resulting target starts with `http://` or `https://`; otherwise send `response_error` (`502`, `invalid_local_url`).
 4. Create a WinHTTP request using the incoming method/path/query:
@@ -606,7 +601,7 @@ Implement `relay.d` and `upstream.d` with a small worker pool and explicit owner
 7. A client sends an API request to the public web URL with `Authorization: Bearer <REQUEST_TOKEN>`.
 8. Web hashes the bearer token, finds the matching active app session, or returns `401` if none matches.
 9. Web reads the request body within limits, generates a request ID, registers pending stream state, and sends `request_start`, binary body chunks, and `request_end` over the selected app's WebSocket.
-10. The app reader assembles the body, queues a job, and a worker sends an upstream HTTP request to `(LOCAL_URL + LOCAL_TOKEN) + path + query`.
+10. The app reader assembles the body, queues a job, and a worker sends an upstream HTTP request to `LOCAL_URL + path + query`.
 11. The local API responds. The app sends `response_start` with status and headers, streams body chunks as binary frames, and sends `response_end`.
 12. Web returns a streaming HTTP response as soon as `response_start` arrives, immediately enqueues each chunk for the caller, and closes the stream on `response_end`.
 13. If the client cancels, the web sends `cancel` and frees pending state; the app aborts the upstream request and frees the job. If the app disconnects, web fails pending requests and cleans up its registry entry.
@@ -703,8 +698,8 @@ Because `betterC` limits D test facilities, complement manual tests with a small
 - **Config parsing:** BOM, CRLF/LF, comments, whitespace, values containing `=`, duplicate keys, unknown keys, missing keys, non-HTTP URL schemes.
 - **Config path:** launching from a different working directory still uses the directory beside `app.exe`.
 - **WebSocket client:** connects to `ws://` local test server and `wss://` test endpoint; rejects invalid TLS certificates; sends valid `register`; handles `registered`, `ping`/`pong`, close codes, fragmentation, and reconnects after server restart.
-- **URL composition:** verify upstream target equals `LOCAL_URL + LOCAL_TOKEN + path + query`, including delimiter/path cases and query strings.
-- **Request forwarding:** method, filtered headers, Authorization value, and body bytes reach the local upstream unchanged.
+- **URL composition:** verify upstream target equals `LOCAL_URL + path + query`, including delimiter/path cases and query strings.
+- **Request forwarding:** method, filtered headers, Authorization (replaced by `Bearer LOCAL_TOKEN`), and body bytes reach the local upstream unchanged.
 - **Response streaming:** SSE chunks from the mock upstream arrive at the mock web as separate binary frames before `response_end`; JSON/non-streaming responses complete normally.
 - **Limits:** oversized request body, invalid binary frame, unknown request ID, and full job queue produce safe errors without crashing.
 - **Cancellation:** `cancel` aborts a slow upstream request, frees the job, and does not emit chunks after `response_end`.
@@ -760,7 +755,7 @@ With built artifacts from `build.bat`:
 - [ ] App registers over WebSocket with matching `CONNECTION_KEY`; mismatches are rejected.
 - [ ] Web supports multiple simultaneous app instances with distinct `REQUEST_TOKEN` values.
 - [ ] Requests are routed only to the app matching the bearer token; unknown/missing tokens are rejected without forwarding.
-- [ ] App constructs upstream requests from `LOCAL_URL + LOCAL_TOKEN` plus the forwarded path/query.
+- [ ] App constructs upstream requests from `LOCAL_URL` plus the forwarded path/query with `Authorization: Bearer LOCAL_TOKEN`.
 - [ ] Responses stream incrementally from the local API through app and web to the caller.
 - [ ] Cancellation, disconnect, duplicate-token, limit, and malformed-message paths clean up without crashing or leaking memory.
 - [ ] No secrets are written to logs or error responses.

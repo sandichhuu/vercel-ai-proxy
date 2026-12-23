@@ -1,4 +1,4 @@
-# Base Features
+﻿# Base Features
 
 ## Project Structure
 
@@ -19,7 +19,7 @@
 
 The system lets users call a public web deployment as an OpenAI-compatible or Anthropic-compatible API while the actual AI API runs locally or at another reachable address.
 
-The web project accepts public API requests and can serve multiple connected D console apps at the same time. Each connected app instance uses a different `REQUEST_TOKEN`. An incoming request is routed to the app instance whose `REQUEST_TOKEN` matches the caller's bearer token. The selected app forwards the request to its configured local API at `LOCAL_URL + LOCAL_TOKEN` and streams the response back through the web project to the caller.
+The web project accepts public API requests and can serve multiple connected D console apps at the same time. Each connected app instance uses a different `REQUEST_TOKEN`. An incoming request is routed to the app instance whose `REQUEST_TOKEN` matches the caller's bearer token. The selected app forwards the request to its configured local API at `LOCAL_URL`, adding `Authorization: Bearer <LOCAL_TOKEN>` and streams the response back through the web project to the caller.
 
 ## Core Features
 
@@ -46,7 +46,7 @@ The web project accepts public API requests and can serve multiple connected D c
 
 - The web project accepts incoming OpenAI-compatible or Anthropic-compatible API requests.
 - For each accepted request, the web project forwards it to the selected app through that app's WebSocket connection.
-- The app automatically creates the corresponding upstream request to `LOCAL_URL + LOCAL_TOKEN`.
+- The app automatically creates the corresponding upstream request to `LOCAL_URL` with `Authorization: Bearer <LOCAL_TOKEN>`.
 - The API at `LOCAL_URL` is expected to be OpenAI-compatible or Anthropic-compatible.
 - As the local API responds, the app streams the response data back to the web project over WebSocket.
 - The web project streams that response to the original caller, preserving the streaming behavior of the selected API.
@@ -63,7 +63,7 @@ The web project accepts public API requests and can serve multiple connected D c
 | `CONNECTION_KEY` | Yes | Shared key used for the WebSocket connection. It must match the `CONNECTION_KEY` in the web project's environment. |
 | `REQUEST_TOKEN` | Yes | Bearer token that identifies and authorizes requests for this app instance. It must be different for each app instance. The web project routes a request to this instance only when the caller's bearer token matches this value. |
 | `LOCAL_URL` | Yes | Address of the OpenAI-compatible or Anthropic-compatible AI API. It may be a localhost address or another reachable address. |
-| `LOCAL_TOKEN` | Yes | Appended directly to `LOCAL_URL` when the app creates each upstream request. The target is `LOCAL_URL + LOCAL_TOKEN`. |
+| `LOCAL_TOKEN` | Yes | Sent as `Authorization: Bearer <LOCAL_TOKEN>` on every upstream request to `LOCAL_URL`. |
 
 Example `config.ini`:
 
@@ -83,10 +83,10 @@ LOCAL_TOKEN=replace-with-local-token
 4. A user sends an OpenAI-compatible or Anthropic-compatible request with a bearer token to the public web URL.
 5. The web project finds the connected app instance whose `REQUEST_TOKEN` matches the bearer token.
 6. If no instance matches, the request is rejected. If an instance matches, the web project forwards the request to that app over WebSocket.
-7. The app constructs the upstream request target as `LOCAL_URL + LOCAL_TOKEN` and sends the request there.
+7. The app constructs the upstream request target as `LOCAL_URL` and sends the request there with `Authorization: Bearer <LOCAL_TOKEN>`.
 8. The app streams the local API's response back to the web project over WebSocket.
 9. The web project streams the response to the user.
 
 ## Goal
 
-Users access the public Vercel URL of the web project as if it were an OpenAI-compatible or Anthropic-compatible API. The web project transparently routes each request to the correct running app instance based on the request's bearer token, and multiple app instances with different `REQUEST_TOKEN` values can be connected at once. The selected app sends the request to `LOCAL_URL + LOCAL_TOKEN` and streams the result back through the web project to the user.
+Users access the public Vercel URL of the web project as if it were an OpenAI-compatible or Anthropic-compatible API. The web project transparently routes each request to the correct running app instance based on the request's bearer token, and multiple app instances with different `REQUEST_TOKEN` values can be connected at once. The selected app sends the request to `LOCAL_URL` (with `Bearer LOCAL_TOKEN`) and streams the result back through the web project to the user.

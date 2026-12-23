@@ -1,4 +1,4 @@
-﻿// Entry point: config lifecycle, startup flow, reconnect loop with backoff,
+// Entry point: config lifecycle, startup flow, reconnect loop with backoff,
 // and top-level shutdown. betterC: extern(C) main, no runtime initialization.
 
 module app;
@@ -55,8 +55,10 @@ extern(C) int main(int argc, char** argv) {
     g_app.cfgLocalUrl = cfg.localUrl;
     g_app.cfgLocalToken = cfg.localToken;
 
-    // Upstream base: LOCAL_URL + LOCAL_TOKEN, concatenated with no separator.
-    bool ok = g_app.localBase.appendStr(cfg.localUrl) && g_app.localBase.appendStr(cfg.localToken);
+    // Upstream base: LOCAL_URL without trailing slashes; LOCAL_TOKEN is sent as a Bearer header.
+    Str baseUrl = cfg.localUrl;
+    while (baseUrl.len > 0 && baseUrl.ptr[baseUrl.len - 1] == '/') baseUrl.len--;
+    bool ok = g_app.localBase.appendStr(baseUrl);
     if (!ok) {
         free(cfg.fileBuf);
         errLine("Error: out of memory building the upstream base URL.");

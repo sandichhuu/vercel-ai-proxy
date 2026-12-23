@@ -7,6 +7,7 @@ import { Registry } from "./registry";
 import { createWsHandlers, type WsData } from "./wsSession";
 import { handleHttpRequest } from "./httpProxy";
 import { log } from "./log";
+import { versionPage } from "./version";
 
 export interface RunningServer {
   server: Server<WsData>;
@@ -40,6 +41,9 @@ export function startServer(config: WebConfig): RunningServer {
           status: 426,
           headers: { "content-type": "text/plain; charset=utf-8" },
         });
+      }
+      if (request.method === "GET" && (pathname === "/" || pathname === "/version")) {
+        return versionPage();
       }
       return handleHttpRequest(request, registry);
     },

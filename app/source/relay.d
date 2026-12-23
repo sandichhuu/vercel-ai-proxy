@@ -200,7 +200,7 @@ struct AppContext {
     Str cfgRequestToken;
     Str cfgLocalUrl;
     Str cfgLocalToken;
-    ByteBuffer localBase; // LOCAL_URL + LOCAL_TOKEN, built once at startup
+    ByteBuffer localBase; // LOCAL_URL (no trailing slash), built once at startup
 
     // Job registry.
     Mutex jobMutex;

@@ -1,5 +1,5 @@
-﻿// Upstream HTTP relay via WinHTTP: builds the request target as
-// (LOCAL_URL + LOCAL_TOKEN) + path + query, sends the buffered body, streams
+// Upstream HTTP relay via WinHTTP: builds the request target as
+// LOCAL_URL + path + query, sends the buffered body, streams
 // the response back as binary WebSocket frames. betterC only: error codes, no
 // exceptions, no GC.
 
@@ -83,6 +83,7 @@ bool jobStoreHeaders(Job* job, Str name, Str value) {
     if (headerHasForbiddenChars(value.ptr, value.len)) return false;
     if (asciiEqualIgnoreCase(name.ptr, name.len, "host", 4)) return true; // skip silently
     if (asciiEqualIgnoreCase(name.ptr, name.len, "content-length", 14)) return true;
+    if (asciiEqualIgnoreCase(name.ptr, name.len, "authorization", 13)) return true; // replaced by LOCAL_TOKEN bearer
     if (isHopByHopHeader(name.ptr, name.len)) return true;
     if (job.headerCount >= MAX_HEADER_COUNT) return false;
     size_t off = job.headerArena.len;
@@ -178,7 +179,7 @@ void mapWinHttpError(DWORD err, int* status, const(char)** code) {
 }
 
 void executeUpstream(AppContext* ctx, Job* job, ubyte* readBuf) {
-    // 1. Build the target URL: (LOCAL_URL + LOCAL_TOKEN) + path + query.
+    // 1. Build the target URL: LOCAL_URL + path + query.
     ByteBuffer target;
     target.init();
     bool ok = target.append(cast(const(void)*) ctx.localBase.data, ctx.localBase.len)
@@ -193,7 +194,7 @@ void executeUpstream(AppContext* ctx, Job* job, ubyte* readBuf) {
     ParsedUrl url;
     if (!parseHttpUrl(cast(const(char)*) target.data, target.len, &url)) {
         target.freeBuffer();
-        finishWithError(ctx, job, 502, "invalid_local_url", "LOCAL_URL + LOCAL_TOKEN is not a valid http(s) URL.");
+        finishWithError(ctx, job, 502, "invalid_local_url", "LOCAL_URL is not a valid http(s) URL.");
         return;
     }
 
@@ -249,7 +250,7 @@ void executeUpstream(AppContext* ctx, Job* job, ubyte* readBuf) {
         UPSTREAM_SEND_TIMEOUT_MS, UPSTREAM_RECEIVE_TIMEOUT_MS);
 
     // 4. Add filtered end-to-end headers.
-    if (!addJobHeaders(job, hRequest, &headersW, &headersWLen)) {
+    if (!addJobHeaders(job, ctx.cfgLocalToken, hRequest, &headersW, &headersWLen)) {
         cleanup(hRequest, hConnect, methodW, hostW, objectW, headersW, &objectName);
         finishWithError(ctx, job, 503, "out_of_memory", "Could not build upstream headers.");
         return;
@@ -355,7 +356,7 @@ void cleanup(HINTERNET hRequest, HINTERNET hConnect, ushort* methodW, ushort* ho
 
 // Serialize the job's header list as wide "Name: value\r\n" text for
 // WinHttpAddRequestHeaders. Returns a malloc'd buffer; caller frees.
-bool addJobHeaders(Job* job, HINTERNET hRequest, ushort** outHeaders, size_t* outLen) {
+bool addJobHeaders(Job* job, Str localToken, HINTERNET hRequest, ushort** outHeaders, size_t* outLen) {
     ByteBuffer utf8;
     utf8.init();
     bool ok = true;
@@ -366,6 +367,9 @@ bool addJobHeaders(Job* job, HINTERNET hRequest, ushort** outHeaders, size_t* ou
             && utf8.appendStr(h.value)
             && utf8.appendC("\r\n");
     }
+    // LOCAL_TOKEN is always sent as the Bearer credential to the local API.
+    ok = ok && utf8.appendC("Authorization: Bearer ") && utf8.appendStr(localToken)
+        && utf8.appendC("\r\n");
     if (!ok) {
         utf8.freeBuffer();
         return false;
