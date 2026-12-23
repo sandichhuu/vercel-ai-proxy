@@ -1,4 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "fluid": true,
+  "regions": ["hkg1"],
+  "functions": {
+    "api/index.ts": {
+      "runtime": "nodejs22.x",
+      "maxDuration": 300
+    }
+  },
   "rewrites": [{ "source": "/(.*)", "destination": "/api" }]
 }
