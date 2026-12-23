@@ -30,7 +30,7 @@ struct Job {
     char[REQUEST_ID_HEX_CHARS + 1] idHex;
 
     JobState state;
-    int refs; // 1 held by the registry, 1 held by the worker once popped
+    int refs; // registry plus queue/worker and temporary reader references
 
     // Request data. method is a fixed buffer; path/query/headers point into headerArena.
     char[32] methodBuf;
@@ -134,24 +134,26 @@ struct OutQueue {
     // Enqueue a binary frame with backpressure. Blocks while the byte budget
     // is exhausted so slow sockets slow the upstream reads instead of growing
     // memory without bound. Returns false when the queue is closed.
-    bool pushBinaryBlocking(const(ubyte)* payload, size_t len) {
+    bool pushOrdered(const(ubyte)* payload, size_t len, const(ubyte)* id = null) {
+        size_t wireLen = len + (id is null ? 0 : REQUEST_ID_BYTES);
         m.lock();
         for (;;) {
             if (closed) { m.unlock(); return false; }
-            if (bytes + len <= MAX_OUTBOUND_WS_QUEUE_BYTES) break;
+            if (bytes + wireLen <= MAX_OUTBOUND_WS_QUEUE_BYTES) break;
             cv.wait(&m, 250);
             if (closed) { m.unlock(); return false; }
         }
         OutMsg* msg = cast(OutMsg*) xcalloc(OutMsg.sizeof);
-        if (msg is null || !msg.data.append(payload, len)) {
+        if (msg is null || (id !is null && !msg.data.append(id, REQUEST_ID_BYTES))
+                || !msg.data.append(payload, len)) {
             if (msg !is null) freeMsg(msg);
             m.unlock();
             return false;
         }
-        msg.binary = true;
+        msg.binary = id !is null;
         if (loTail is null) loHead = msg; else loTail.next = msg;
         loTail = msg;
-        bytes += len;
+        bytes += wireLen;
         m.unlock();
         cv.signal();
         return true;
@@ -266,6 +268,7 @@ Job* jobCreate(AppContext* ctx, const(ubyte)* id16) {
         freeJob(job);
         return null; // table full
     }
+    job.refs = 1;
     ctx.jobs[slot] = job;
     ctx.jobMutex.unlock();
     return job;
@@ -278,7 +281,11 @@ Job* jobFind(AppContext* ctx, const(ubyte)* id16) {
     Job* found = null;
     for (size_t i = 0; i < MAX_PENDING_REQUESTS_PER_APP; i++) {
         Job* j = ctx.jobs[i];
-        if (j !is null && idEquals(j.id.ptr, id16)) { found = j; break; }
+        if (j !is null && idEquals(j.id.ptr, id16)) {
+            jobRetain(j);
+            found = j;
+            break;
+        }
     }
     ctx.jobMutex.unlock();
     return found;
@@ -297,11 +304,15 @@ void jobUnregister(AppContext* ctx, Job* job) {
     ctx.jobMutex.unlock();
 }
 
-// Drop one reference; free the job when the last one is gone.
+void jobRetain(Job* job) {
+    import core.atomic : atomicOp;
+    atomicOp!"+="(*cast(shared int*) &job.refs, 1);
+}
+
 void jobRelease(Job* job) {
+    import core.atomic : atomicOp;
     if (job is null) return;
-    job.refs--;
-    if (job.refs <= 0) freeJob(job);
+    if (atomicOp!"-="(*cast(shared int*) &job.refs, 1) == 0) freeJob(job);
 }
 
 void freeJob(Job* job) {
@@ -356,7 +367,6 @@ void jobCancel(AppContext* ctx, Job* job, bool sendEnd) {
     ctx.jobMutex.unlock();
     if (wasReceiving) {
         jobUnregister(ctx, job);
-        jobRelease(job); // drop the cancel path's reference
     }
     if (sendEnd) {
         sendResponseEndCanceled(ctx, job);
@@ -374,7 +384,6 @@ void cancelAllJobs(AppContext* ctx) {
             ctx.jobs[i] = null;
             j.cancel = true;
             jobRelease(j); // registry reference
-            jobRelease(j); // the sweep's reference
         } else {
             j.cancel = true;
         }

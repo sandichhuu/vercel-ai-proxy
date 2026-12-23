@@ -105,6 +105,19 @@ extern(C) int main(int argc, char** argv) {
         bool wasRegistered = g_app.lastWasRegistered;
         g_app.connMutex.unlock();
 
+        errStr("WebSocket connection ended: kind=", 33);
+        if (kind == ConnCloseKind.CLOSE_SERVER) errStr("server", 6);
+        else if (kind == ConnCloseKind.CLOSE_TRANSPORT) errStr("transport", 9);
+        else errStr("none", 4);
+        errStr(", code=", 7);
+        char[8] codeBuf;
+        int codePos = 8;
+        uint codeValue = code;
+        do { codeBuf[--codePos] = cast(char)('0' + (codeValue % 10)); codeValue /= 10; } while (codeValue > 0 && codePos > 0);
+        errStr(codeBuf.ptr + codePos, 8 - cast(size_t) codePos);
+        errStr(", registered=", 13);
+        errLine(wasRegistered ? "yes" : "no");
+
         if (kind == ConnCloseKind.CLOSE_SERVER) {
             if (code == CLOSE_BAD_KEY) {
                 errLine("Error: the web project rejected CONNECTION_KEY (close 4401).");
@@ -121,6 +134,7 @@ extern(C) int main(int argc, char** argv) {
             if (code == CLOSE_BAD_MESSAGE) {
                 errLine("Error: the web project reported a protocol incompatibility (close 4400).");
                 errLine("Update the app and the web project to matching versions.");
+                errLine("The app stopped after logging the fatal protocol error.");
                 exitCode = 1;
                 break;
             }

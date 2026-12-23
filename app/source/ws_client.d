@@ -242,6 +242,7 @@ bool connRun(AppContext* ctx, WsConnection* c) {
     DWORD w = WaitForSingleObject(ctx.registeredEvent, cast(DWORD) REGISTRATION_TIMEOUT_MS);
     if (w != WAIT_OBJECT_0) {
         // Registration failed or timed out; the reader reports details.
+        errLine("WebSocket registration response was not received before timeout.");
         connMarkDead(c);
         WaitForSingleObject(c.readerThread, 10000);
         CloseHandle(c.readerThread);
@@ -252,6 +253,7 @@ bool connRun(AppContext* ctx, WsConnection* c) {
     c.stateMutex.lock();
     c.wasRegistered = true;
     c.stateMutex.unlock();
+    outLine("WebSocket connected and registered successfully.");
 
     // Start the writer now that the session is ready.
     c.writerThread = CreateThread(null, 0, &writerThreadMain, c, 0, null);
@@ -459,11 +461,14 @@ bool handleTextMessage(AppContext* ctx, WsConnection* c, const(ubyte)* data, siz
     if (len == 0) return true; // ignore empty keepalives
 
     int root = jsonParse(&c.doc, cast(const(char)*) data, len);
-    if (root < 0) return false;
+    if (root < 0) { errLine("WebSocket received invalid JSON."); return false; }
 
     Str type;
     int typeNode = jsonFindMemberC(&c.doc, root, "type");
-    if (typeNode < 0 || !jsonGetString(&c.doc, typeNode, &type)) return false;
+    if (typeNode < 0 || !jsonGetString(&c.doc, typeNode, &type)) {
+        errLine("WebSocket received a message without a valid type.");
+        return false;
+    }
 
     if (strEqC(type, "ping")) {
         ByteBuffer pong;
@@ -490,6 +495,7 @@ bool handleTextMessage(AppContext* ctx, WsConnection* c, const(ubyte)* data, siz
     if (strEqC(type, "cancel")) return handleCancel(ctx, c, root);
 
     // Unknown type: protocol error.
+    errLine("WebSocket received an unknown message type.");
     return false;
 }
 
@@ -521,6 +527,11 @@ bool handleRequestStart(AppContext* ctx, WsConnection* c, int root) {
     int pathNode = jsonFindMemberC(&c.doc, root, "path");
     if (pathNode < 0 || !jsonGetString(&c.doc, pathNode, &path)) return false;
     if (path.len == 0 || path.ptr[0] != '/' || hasControlChars(path.ptr, path.len)) return false;
+    errStr("WebSocket request received: ", "WebSocket request received: ".length);
+    errStr(method.ptr, method.len);
+    errStr(" ", 1);
+    errStr(path.ptr, path.len);
+    errLine("");
 
     Str query;
     int queryNode = jsonFindMemberC(&c.doc, root, "query");
@@ -542,13 +553,16 @@ bool handleRequestStart(AppContext* ctx, WsConnection* c, int root) {
     if (job is null) {
         // Duplicate active ID is a protocol violation; a full table or failed
         // allocation is reported as 503 to the caller instead.
-        if (jobFind(ctx, id16.ptr) !is null) return false;
+        Job* duplicate = jobFind(ctx, id16.ptr);
+        if (duplicate !is null) { jobRelease(duplicate); return false; }
         sendRejectError(ctx, idHex.ptr, 503, "overloaded", "Too many pending requests.");
         return true;
     }
 
     // Copy strings into the job arena (the JSON doc is reused per message).
-    bool ok = true;
+    // Stored slices must survive all subsequent header appends.
+    bool ok = job.headerArena.reserve(path.len + query.len + 2
+        + MAX_HEADER_BYTES + 2 * MAX_HEADER_COUNT);
     memcpy(job.methodBuf.ptr, method.ptr, method.len);
     job.methodLen = method.len;
     size_t off = job.headerArena.len;
@@ -583,7 +597,6 @@ bool handleRequestStart(AppContext* ctx, WsConnection* c, int root) {
 
     if (!ok) {
         jobUnregister(ctx, job);
-        jobRelease(job);
         sendRejectError(ctx, idHex.ptr, 400, "invalid_request", "The request could not be relayed.");
         return true;
     }
@@ -614,6 +627,7 @@ bool handleRequestEnd(AppContext* ctx, WsConnection* c, int root) {
         jobRelease(job);
         return true;
     }
+    // Transfer the lookup reference to the queue and then the worker.
     jobMarkReady(ctx, job);
     return true;
 }
@@ -627,6 +641,7 @@ bool handleCancel(AppContext* ctx, WsConnection* c, int root) {
     Job* job = jobFind(ctx, id16.ptr);
     if (job is null) return true; // late cancel for a finished job: ignore
     jobCancel(ctx, job, true);
+    jobRelease(job);
     return true;
 }
 
@@ -655,6 +670,7 @@ bool handleBinaryMessage(AppContext* ctx, WsConnection* c, const(ubyte)* data, s
     }
     if (ok) ok = job.body.append(payload, payloadLen);
     ctx.jobMutex.unlock();
+    jobRelease(job);
     return ok;
 }
 
@@ -686,6 +702,7 @@ extern(Windows) uint writerThreadMain(void* arg) {
         DWORD r = WinHttpWebSocketSend(c.hWebSocket, btype, msg.data.data, cast(DWORD) msg.data.len);
         freeMsg(msg);
         if (r != 0) {
+            printUIntErr("WebSocket send failed, Win32 error ", r);
             connMarkDead(c);
             break;
         }

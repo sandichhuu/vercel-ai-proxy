@@ -11,6 +11,21 @@ import relay;
 import sync;
 import win32_defs;
 import winhttp_defs;
+
+void logUpstreamWin32Error(const(char)* prefix, DWORD error) {
+    char[16] digits;
+    int pos = 16;
+    if (error == 0) { digits[--pos] = '0'; }
+    else {
+        while (error > 0 && pos > 0) {
+            digits[--pos] = cast(char)('0' + (error % 10));
+            error /= 10;
+        }
+    }
+    errStr(prefix, cstrlen(prefix));
+    errStr(digits.ptr + pos, 16 - cast(size_t) pos);
+    errLine("");
+}
 import core.stdc.stdlib : free;
 import core.stdc.string : memcpy, memset;
 
@@ -123,7 +138,6 @@ extern(Windows) uint workerThreadMain(void* arg) {
             finishCanceled(ctx, job);
             continue;
         }
-        job.refs++; // worker reference
 
         if (!connIsReady(appConnection(ctx))) {
             // Connection dropped while the job was queued.
@@ -144,6 +158,15 @@ void finishCanceled(AppContext* ctx, Job* job) {
 }
 
 void finishWithError(AppContext* ctx, Job* job, int status, const(char)* code, const(char)* message) {
+    errStr("LOCAL request failed: status=", 29);
+    char[4] statusBuf;
+    int pos = 4;
+    int value = status;
+    do { statusBuf[--pos] = cast(char)('0' + (value % 10)); value /= 10; } while (value > 0 && pos > 0);
+    errStr(statusBuf.ptr + pos, 4 - cast(size_t) pos);
+    errStr(", code=", 7);
+    errStr(code, cstrlen(code));
+    errLine("");
     sendResponseError(ctx, job, status, code, message);
     jobUnregister(ctx, job);
     jobRelease(job);
@@ -157,7 +180,13 @@ void finishComplete(AppContext* ctx, Job* job, bool canceled) {
             ByteBuffer b;
             b.init();
             if (buildResponseEndMessage(&b, job.idHex.ptr, canceled)) {
-                q.pushControl(&b);
+                // Keep the end marker behind every body chunk.
+                bool queued = q.pushOrdered(b.data, b.len);
+                b.freeBuffer();
+                errLine(queued ? "LOCAL response_end queued" : "LOCAL response_end queue failed");
+                errStr("id=", 3);
+                errStr(job.idHex.ptr, REQUEST_ID_HEX_CHARS);
+                errLine("");
             } else {
                 b.freeBuffer();
             }
@@ -191,12 +220,19 @@ void executeUpstream(AppContext* ctx, Job* job, ubyte* readBuf) {
         return;
     }
 
+
     ParsedUrl url;
     if (!parseHttpUrl(cast(const(char)*) target.data, target.len, &url)) {
         target.freeBuffer();
         finishWithError(ctx, job, 502, "invalid_local_url", "LOCAL_URL is not a valid http(s) URL.");
         return;
     }
+
+    errStr("LOCAL request started: ", 23);
+    errStr(job.methodBuf.ptr, job.methodLen);
+    errStr(" ", 1);
+    errStr(cast(const(char)*) target.data, target.len);
+    errLine("");
 
     // 2. Wide strings for WinHTTP.
     ushort* methodW = utf8ToWide(job.methodBuf.ptr, job.methodLen, null);
@@ -334,6 +370,15 @@ void executeUpstream(AppContext* ctx, Job* job, ubyte* readBuf) {
         jobRelease(job);
         return;
     }
+    errStr("LOCAL response headers queued: ", "LOCAL response headers queued: ".length);
+    // Status is already validated to the HTTP range above.
+    errStr("status=", 7);
+    char[4] statusBuf;
+    int statusPos = 4;
+    int statusValue = cast(int) status;
+    do { statusBuf[--statusPos] = cast(char)('0' + (statusValue % 10)); statusValue /= 10; } while (statusValue > 0 && statusPos > 0);
+    errStr(statusBuf.ptr + statusPos, 4 - cast(size_t) statusPos);
+    errLine("");
     job.responseStarted = true;
 
     // 9. Stream the response body in <=32 KiB chunks as binary frames.
@@ -377,9 +422,12 @@ bool addJobHeaders(Job* job, Str localToken, HINTERNET hRequest, ushort** outHea
     ushort* w = utf8ToWide(cast(const(char)*) utf8.data, utf8.len, outLen);
     utf8.freeBuffer();
     if (w is null) return false;
-    BOOL added = WinHttpAddRequestHeaders(hRequest, w, cast(DWORD) *outLen,
-        WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+    // This is a fresh request, so ADD is sufficient. Passing REPLACE for a
+    // header that does not exist can return ERROR_INVALID_PARAMETER (87).
+    BOOL added = WinHttpAddRequestHeaders(hRequest, w, cast(DWORD) -1,
+        WINHTTP_ADDREQ_FLAG_ADD);
     if (!added) {
+        logUpstreamWin32Error("WinHttpAddRequestHeaders failed (Win32 error ", GetLastError());
         free(w);
         return false;
     }
@@ -515,12 +563,19 @@ void streamResponseBody(AppContext* ctx, Job* job, HINTERNET hRequest, ubyte* re
             jobRelease(job);
             return;
         }
-        if (!q.pushBinaryBlocking(readBuf, got)) {
+        if (!q.pushOrdered(readBuf, got, job.id.ptr)) {
             // Queue closed: connection is going away.
             jobUnregister(ctx, job);
             jobRelease(job);
             return;
         }
+        errStr("LOCAL response body queued: bytes=", "LOCAL response body queued: bytes=".length);
+        char[16] chunkBuf;
+        int chunkPos = 16;
+        size_t chunkValue = got;
+        do { chunkBuf[--chunkPos] = cast(char)('0' + (chunkValue % 10)); chunkValue /= 10; } while (chunkValue > 0 && chunkPos > 0);
+        errStr(chunkBuf.ptr + chunkPos, 16 - cast(size_t) chunkPos);
+        errLine("");
     }
     finishComplete(ctx, job, job.cancel);
 }
