@@ -63,3 +63,5 @@ app-test-*
 *.o
 *.obj
 *.lst
+release/
+temp/
