@@ -9,9 +9,14 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "latest",
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2"
   },
   "peerDependencies": {
     "typescript": "^7"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
   }
 }

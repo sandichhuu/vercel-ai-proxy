@@ -1,6 +1,5 @@
 // WebSocket session lifecycle: registration, heartbeat, message dispatch, cleanup.
 
-import type { ServerWebSocket } from "bun";
 import { timingSafeEqual, createHash } from "node:crypto";
 import {
   PROTOCOL,
@@ -16,12 +15,19 @@ import { type Registry, hashToken, tokenFingerprint } from "./registry";
 import { PendingRequest, failAllPendingForSession } from "./pendingRequests";
 import { log } from "./log";
 
+/** Minimal socket surface used here; satisfied by Bun's ServerWebSocket and by the Node `ws` adapter. */
+export interface WsLike<T> {
+  data: T;
+  send(data: string | Uint8Array): unknown;
+  close(code?: number, reason?: string): void;
+}
+
 export interface WsData {
   session: AppSession | null;
 }
 
 export class AppSession {
-  readonly ws: ServerWebSocket<WsData>;
+  readonly ws: WsLike<WsData>;
   state: "awaiting_registration" | "ready" | "closed" = "awaiting_registration";
   tokenHash = "";
   tokenFingerprint = "";
@@ -29,7 +35,7 @@ export class AppSession {
   readonly pending = new Map<string, PendingRequest>();
   registrationTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(ws: ServerWebSocket<WsData>) {
+  constructor(ws: WsLike<WsData>) {
     this.ws = ws;
   }
 }
@@ -54,14 +60,14 @@ function isValidStatusText(s: unknown): s is string {
 }
 
 export interface WsHandlers {
-  open(ws: ServerWebSocket<WsData>): void;
-  message(ws: ServerWebSocket<WsData>, data: string | Buffer): void;
-  close(ws: ServerWebSocket<WsData>, code: number, reason: string): void;
+  open(ws: WsLike<WsData>): void;
+  message(ws: WsLike<WsData>, data: string | Buffer): void;
+  close(ws: WsLike<WsData>, code: number, reason: string): void;
   heartbeat(registry: Registry): void;
 }
 
 export function createWsHandlers(registry: Registry, connectionKey: string): WsHandlers {
-  function closeSession(ws: ServerWebSocket<WsData>, code: number, reason: string): void {
+  function closeSession(ws: WsLike<WsData>, code: number, reason: string): void {
     try {
       ws.close(code, reason);
     } catch {
@@ -69,7 +75,7 @@ export function createWsHandlers(registry: Registry, connectionKey: string): WsH
     }
   }
 
-  function handleRegistration(ws: ServerWebSocket<WsData>, session: AppSession, data: string | Buffer): void {
+  function handleRegistration(ws: WsLike<WsData>, session: AppSession, data: string | Buffer): void {
     if (typeof data !== "string") {
       closeSession(ws, CLOSE_CODES.BAD_MESSAGE, "expected text register");
       return;
@@ -195,7 +201,7 @@ export function createWsHandlers(registry: Registry, connectionKey: string): WsH
   }
 
   return {
-    open(ws: ServerWebSocket<WsData>): void {
+    open(ws: WsLike<WsData>): void {
       const session = new AppSession(ws);
       ws.data.session = session;
       session.registrationTimer = setTimeout(() => {
@@ -206,7 +212,7 @@ export function createWsHandlers(registry: Registry, connectionKey: string): WsH
       }, PROTOCOL.REGISTRATION_TIMEOUT_MS);
     },
 
-    message(ws: ServerWebSocket<WsData>, data: string | Buffer): void {
+    message(ws: WsLike<WsData>, data: string | Buffer): void {
       const session = ws.data.session;
       if (session === null) {
         closeSession(ws, CLOSE_CODES.BAD_MESSAGE, "no session");
@@ -230,7 +236,7 @@ export function createWsHandlers(registry: Registry, connectionKey: string): WsH
       }
     },
 
-    close(ws: ServerWebSocket<WsData>, code: number, reason: string): void {
+    close(ws: WsLike<WsData>, code: number, reason: string): void {
       const session = ws.data.session;
       if (session === null || session.state === "closed") return;
       session.state = "closed";
