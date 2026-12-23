@@ -113,6 +113,12 @@ bool deriveWsUrl(Str url, ByteBuffer* out_) {
 
 // ---------- Connection attempt ----------
 
+void logWinHttpFailure(const(char)* step) {
+    errStr("WebSocket ", 10);
+    errStr(step, cstrlen(step));
+    printUIntErr(" failed (Win32 error ", GetLastError());
+}
+
 // Run one full connection lifecycle: connect, register, relay until dead.
 // Returns via the connection struct: closeKind/closeCode/wasRegistered.
 bool wsRunOnce(AppContext* ctx) {
@@ -133,11 +139,11 @@ bool wsRunOnce(AppContext* ctx) {
 
 bool connSetup(AppContext* ctx, WsConnection* c) {
     ushort* agentW = utf8ToWide("vercel-ai-proxy-app/1.0", 23, null);
-    if (agentW is null) return false;
+    if (agentW is null) { errLine("WebSocket could not encode user agent."); return false; }
     c.hSession = WinHttpOpen(agentW,
         WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null, null, 0);
     free(agentW);
-    if (c.hSession is null) return false;
+    if (c.hSession is null) { logWinHttpFailure("WinHttpOpen"); return false; }
     WinHttpSetTimeouts(c.hSession, WS_RESOLVE_TIMEOUT_MS, WS_CONNECT_TIMEOUT_MS,
         WS_SEND_TIMEOUT_MS, WS_RECEIVE_TIMEOUT_MS);
 
@@ -146,53 +152,60 @@ bool connSetup(AppContext* ctx, WsConnection* c) {
     wsUrl.init();
     if (!deriveWsUrl(ctx.cfgUrl, &wsUrl)) {
         wsUrl.freeBuffer();
-        return false;
+        errLine("WebSocket could not derive URL from config."); return false;
     }
+    // The derived URL is ws(s), while parseHttpUrl intentionally accepts only
+    // http(s). Reuse the validated HTTP(S) config URL for host/port and build
+    // the WebSocket request path from its base path plus WS_PATH.
     ParsedUrl u;
-    if (!parseHttpUrl(cast(const(char)*) wsUrl.data, wsUrl.len, &u)) {
+    if (!parseHttpUrl(ctx.cfgUrl.ptr, ctx.cfgUrl.len, &u)) {
         wsUrl.freeBuffer();
-        return false;
+        errLine("WebSocket could not parse configured URL."); return false;
     }
     ushort* hostW = utf8ToWide(u.host, u.hostLen, null);
     ByteBuffer objName;
     objName.init();
-    bool objOk = objName.append(u.path, u.pathLen) && objName.append(u.query, u.queryLen);
+    size_t baseLen = u.pathLen;
+    while (baseLen > 0 && u.path[baseLen - 1] == '/') baseLen--;
+    bool objOk = objName.append(u.path, baseLen) && objName.appendC(WS_PATH);
     ushort* objW = objOk ? utf8ToWide(cast(const(char)*) objName.data, objName.len, null) : null;
     wsUrl.freeBuffer();
     objName.freeBuffer();
     if (hostW is null || objW is null) {
         if (hostW !is null) free(hostW);
         if (objW !is null) free(objW);
-        return false;
+        errLine("WebSocket could not encode host/path."); return false;
     }
 
     c.hConnect = WinHttpConnect(c.hSession, hostW, u.port, 0);
     if (c.hConnect is null) {
         free(hostW);
         free(objW);
-        return false;
+        logWinHttpFailure("WinHttpConnect"); return false;
     }
     DWORD flags = u.secure ? WINHTTP_FLAG_SECURE : 0;
     c.hRequest = WinHttpOpenRequest(c.hConnect, null, objW, null, null, null, flags);
     free(hostW);
     free(objW);
-    if (c.hRequest is null) return false;
+    if (c.hRequest is null) { logWinHttpFailure("WinHttpOpenRequest"); return false; }
 
-    DWORD upgrade = 1;
-    if (!WinHttpSetOption(c.hRequest, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, &upgrade, DWORD.sizeof)) {
-        return false;
+    // WebSocket upgrade is enabled by the option itself; WinHTTP requires a
+    // null buffer and zero length for this option (passing DWORD 1 yields
+    // ERROR_INVALID_PARAMETER / 87 on Windows).
+    if (!WinHttpSetOption(c.hRequest, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, null, 0)) {
+        logWinHttpFailure("WinHttpSetOption"); return false;
     }
-    if (!WinHttpSendRequest(c.hRequest, null, 0, null, 0, 0, 0)) return false;
-    if (!WinHttpReceiveResponse(c.hRequest, null)) return false;
+    if (!WinHttpSendRequest(c.hRequest, null, 0, null, 0, 0, 0)) { logWinHttpFailure("WinHttpSendRequest"); return false; }
+    if (!WinHttpReceiveResponse(c.hRequest, null)) { logWinHttpFailure("WinHttpReceiveResponse"); return false; }
 
     DWORD status = 0;
     DWORD size = DWORD.sizeof;
     if (!WinHttpQueryHeaders(c.hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            null, &status, &size, null)) return false;
-    if (status != 101) return false; // upgrade refused
+            null, &status, &size, null)) { logWinHttpFailure("WinHttpQueryHeaders"); return false; }
+    if (status != 101) { errStr("WebSocket upgrade returned HTTP status ", 35); printUIntErr("", status); return false; }
 
     c.hWebSocket = WinHttpWebSocketCompleteUpgrade(c.hRequest, 0);
-    if (c.hWebSocket is null) return false;
+    if (c.hWebSocket is null) { logWinHttpFailure("WinHttpWebSocketCompleteUpgrade"); return false; }
 
     c.queue.init();
     c.stateMutex.init();
@@ -206,7 +219,7 @@ bool connSetup(AppContext* ctx, WsConnection* c) {
 bool connRun(AppContext* ctx, WsConnection* c) {
     // Start the reader so the `registered` reply can arrive.
     c.readerThread = CreateThread(null, 0, &readerThreadMain, c, 0, null);
-    if (c.readerThread is null) return false;
+    if (c.readerThread is null) { logWinHttpFailure("CreateThread(reader)"); return false; }
 
     // Send the registration message before anything else.
     ByteBuffer reg;
@@ -219,9 +232,11 @@ bool connRun(AppContext* ctx, WsConnection* c) {
     DWORD sent = WinHttpWebSocketSend(c.hWebSocket, WS_UTF8_MESSAGE, reg.data, cast(DWORD) reg.len);
     reg.freeBuffer();
     if (sent != 0) {
+        printUIntErr("WebSocket register send failed (Win32 error ", sent);
         connMarkDead(c);
         return false;
     }
+    outLine("WebSocket register message sent; waiting for server response.");
 
     // Wait for `registered` within the registration timeout.
     DWORD w = WaitForSingleObject(ctx.registeredEvent, cast(DWORD) REGISTRATION_TIMEOUT_MS);
