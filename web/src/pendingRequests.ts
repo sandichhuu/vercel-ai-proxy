@@ -1,9 +1,9 @@
 // Per-request streaming state: header wait, byte-bounded buffering, timeouts,
 // cancellation, cleanup. Owns the ReadableStream controller for a request.
 
-import { PROTOCOL, encodeMessage, type HeaderPair, type CancelMessage } from "./protocol";
-import type { AppSession } from "./wsSession";
-import { log } from "./log";
+import { PROTOCOL, encodeMessage, type HeaderPair, type CancelMessage } from "./protocol.js";
+import type { AppSession } from "./wsSession.js";
+import { log } from "./log.js";
 
 export interface ResponseHead {
   status: number;

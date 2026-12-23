@@ -1,8 +1,8 @@
 // Application entry: load config, start server, handle shutdown signals.
 
-import { loadConfig } from "./config";
-import { startServer } from "./server";
-import { log } from "./log";
+import { loadConfig } from "./config.js";
+import { startServer } from "./server.js";
+import { log } from "./log.js";
 
 function main(): void {
   let config;

@@ -4,13 +4,13 @@
 import http from "node:http";
 import { Readable } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
-import { PROTOCOL } from "../src/protocol";
-import { loadConfig } from "../src/config";
-import { Registry } from "../src/registry";
-import { createWsHandlers, type WsData, type WsLike } from "../src/wsSession";
-import { handleHttpRequest } from "../src/httpProxy";
-import { versionPage } from "../src/version";
-import { log } from "../src/log";
+import { PROTOCOL } from "../src/protocol.js";
+import { loadConfig } from "../src/config.js";
+import { Registry } from "../src/registry.js";
+import { createWsHandlers, type WsData, type WsLike } from "../src/wsSession.js";
+import { handleHttpRequest } from "../src/httpProxy.js";
+import { versionPage } from "../src/version.js";
+import { log } from "../src/log.js";
 
 const config = loadConfig();
 const registry = new Registry();

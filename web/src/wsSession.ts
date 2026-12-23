@@ -10,10 +10,10 @@ import {
   validateHeaderPairs,
   idToHex,
   type RegisteredMessage,
-} from "./protocol";
-import { type Registry, hashToken, tokenFingerprint } from "./registry";
-import { PendingRequest, failAllPendingForSession } from "./pendingRequests";
-import { log } from "./log";
+} from "./protocol.js";
+import { type Registry, hashToken, tokenFingerprint } from "./registry.js";
+import { PendingRequest, failAllPendingForSession } from "./pendingRequests.js";
+import { log } from "./log.js";
 
 /** Minimal socket surface used here; satisfied by Bun's ServerWebSocket and by the Node `ws` adapter. */
 export interface WsLike<T> {

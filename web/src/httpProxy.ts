@@ -8,12 +8,12 @@ import {
   encodeBinaryFrame,
   type RequestStartMessage,
   type RequestEndMessage,
-} from "./protocol";
-import { parseBearer, filterRequestHeaders, filterResponseHeaders } from "./headers";
-import { type Registry, hashToken } from "./registry";
-import { Errors, safeErrorStatus, jsonErrorResponse } from "./errors";
-import { PendingRequest } from "./pendingRequests";
-import { log } from "./log";
+} from "./protocol.js";
+import { parseBearer, filterRequestHeaders, filterResponseHeaders } from "./headers.js";
+import { type Registry, hashToken } from "./registry.js";
+import { Errors, safeErrorStatus, jsonErrorResponse } from "./errors.js";
+import { PendingRequest } from "./pendingRequests.js";
+import { log } from "./log.js";
 
 const BODY_CHUNK_BYTES = 32 * 1024;
 const MAX_BODY = PROTOCOL.MAX_REQUEST_BODY_BYTES;

@@ -1,7 +1,7 @@
 // Token-hash -> active app session registry (in-memory).
 
 import { createHash } from "node:crypto";
-import type { AppSession } from "./wsSession";
+import type { AppSession } from "./wsSession.js";
 
 /** SHA-256 hash of a raw token. Used as the registry map key. */
 export function hashToken(token: string): string {

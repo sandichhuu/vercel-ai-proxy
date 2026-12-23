@@ -1,13 +1,13 @@
 // Bun.serve wiring: WebSocket upgrade at /ws/app, HTTP proxy for everything else.
 
 import type { Server } from "bun";
-import { PROTOCOL } from "./protocol";
-import { type WebConfig } from "./config";
-import { Registry } from "./registry";
-import { createWsHandlers, type WsData } from "./wsSession";
-import { handleHttpRequest } from "./httpProxy";
-import { log } from "./log";
-import { versionPage } from "./version";
+import { PROTOCOL } from "./protocol.js";
+import { type WebConfig } from "./config.js";
+import { Registry } from "./registry.js";
+import { createWsHandlers, type WsData } from "./wsSession.js";
+import { handleHttpRequest } from "./httpProxy.js";
+import { log } from "./log.js";
+import { versionPage } from "./version.js";
 
 export interface RunningServer {
   server: Server<WsData>;

@@ -1,6 +1,6 @@
 // Bearer parsing, hop-by-hop header filtering, and header validation.
 
-import type { HeaderPair } from "./protocol";
+import type { HeaderPair } from "./protocol.js";
 
 const HOP_BY_HOP = new Set([
   "connection",
